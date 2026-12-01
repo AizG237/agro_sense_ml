@@ -1,0 +1,33 @@
+# Data: never commit raw or generated data
+data/*
+!data/raw/
+data/raw/*
+!data/raw/.gitkeep
+*.zip
+*.parquet
+# Secrets
+.env
+*.tfstate
+*.tfstate.*
+.terraform/
+*.tfplan
+crash.log
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+mlruns/
+spark-warehouse/
+metastore_db/
+derby.log
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+docker-compose.override.yml

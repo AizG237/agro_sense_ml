@@ -1,0 +1,12 @@
+.git
+.github
+.venv
+data
+docs
+infra/terraform
+**/__pycache__
+**/.pytest_cache
+**/tests
+.env
+docker-compose.override.yml
+*.md

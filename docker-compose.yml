@@ -1,0 +1,193 @@
+# AgroSense ML — local stack. Sized for an 8 GB machine (sum of limits ~7.5 GB, real usage lower).
+# All images pinned; all long-running services have a healthcheck; UIs bound to 127.0.0.1 only.
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+x-s3-env: &s3-env
+  S3_ENDPOINT_URL: http://minio:9000
+  AWS_ACCESS_KEY_ID: ${APP_ACCESS_KEY}
+  AWS_SECRET_ACCESS_KEY: ${APP_SECRET_KEY}
+  AWS_REGION: us-east-1
+  BUCKET_BRONZE: bronze
+  BUCKET_SILVER: silver
+  BUCKET_GOLD: gold
+  BUCKET_CHECKPOINTS: checkpoints
+  BUCKET_REFERENCE: reference
+
+x-build-common: &build-common
+  context: .
+  secrets: [extra_ca]
+
+secrets:
+  extra_ca:
+    file: ${EXTRA_CA_FILE:-./infra/empty-ca.crt}
+
+networks:
+  data: {}
+  monitoring: {}
+
+volumes:
+  redpanda-data: {}
+  minio-data: {}
+
+services:
+  # ------------------------------------------------------------------ data plane
+  redpanda:
+    image: redpandadata/redpanda:v24.2.7
+    command:
+      - redpanda
+      - start
+      - --mode=dev-container
+      - --smp=1
+      - --memory=640M
+      - --reserve-memory=0M
+      - --overprovisioned
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr=internal://redpanda:9092,external://localhost:19092
+      - --rpc-addr=redpanda:33145
+      - --advertise-rpc-addr=redpanda:33145
+    volumes: [redpanda-data:/var/lib/redpanda/data]
+    ports: ["127.0.0.1:19092:19092", "127.0.0.1:9644:9644"]
+    networks: [data, monitoring]
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -E 'Healthy:.+true' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+    deploy: { resources: { limits: { memory: 768m, cpus: "1.0" } } }
+    logging: *logging
+
+  redpanda-init:
+    image: redpandadata/redpanda:v24.2.7
+    entrypoint: ["/bin/sh", "/init/redpanda-init.sh"]
+    volumes: [./infra/init:/init:ro]
+    networks: [data]
+    depends_on: { redpanda: { condition: service_healthy } }
+    restart: "no"
+    logging: *logging
+
+  console:
+    image: redpandadata/console:v2.7.2
+    environment:
+      KAFKA_BROKERS: redpanda:9092
+    ports: ["127.0.0.1:8080:8080"]
+    networks: [data]
+    depends_on: { redpanda: { condition: service_healthy } }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/admin/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    deploy: { resources: { limits: { memory: 128m, cpus: "0.25" } } }
+    logging: *logging
+
+  minio:
+    image: ${MINIO_IMAGE:-agrosense/minio:RELEASE.2025-04-22T22-12-26Z}
+    build:
+      context: ./infra/minio
+      target: server
+      secrets: [extra_ca]
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      MINIO_PROMETHEUS_AUTH_TYPE: public
+      MC_HOST_local: http://${MINIO_ROOT_USER}:${MINIO_ROOT_PASSWORD}@localhost:9000
+    volumes: [minio-data:/data]
+    ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]
+    networks: [data, monitoring]
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+    deploy: { resources: { limits: { memory: 384m, cpus: "0.5" } } }
+    logging: *logging
+
+  minio-init:
+    image: agrosense/mc:RELEASE.2025-04-16T18-13-26Z
+    build:
+      context: ./infra/minio
+      target: mc
+      secrets: [extra_ca]
+    entrypoint: ["/bin/sh", "/init/minio-init.sh"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      APP_ACCESS_KEY: ${APP_ACCESS_KEY}
+      APP_SECRET_KEY: ${APP_SECRET_KEY}
+      BUCKETS: bronze silver gold checkpoints reference mlflow
+      MC_CONFIG_DIR: /tmp/.mc
+    volumes: [./infra/init:/init:ro]
+    networks: [data]
+    depends_on: { minio: { condition: service_healthy } }
+    restart: "no"
+    logging: *logging
+
+  # ------------------------------------------------------------------ Spark base (build only)
+  spark-base:
+    image: agrosense/spark-base:${IMAGE_TAG:-dev}
+    build:
+      <<: *build-common
+      dockerfile: services/spark-base/Dockerfile
+    profiles: ["build"]
+
+  # ------------------------------------------------------------------ pipeline
+  simulator:
+    image: agrosense/simulator:${IMAGE_TAG:-dev}
+    build:
+      <<: *build-common
+      dockerfile: services/simulator/Dockerfile
+    command: ["replay", "--mode", "live"]
+    environment:
+      <<: *s3-env
+      KAFKA_BOOTSTRAP: redpanda:9092
+      RAW_DIR: /data/raw
+      ALLOWED_YEARS: ${ALLOWED_YEARS:-}
+      NDVI_YIELD_COUPLING: ${NDVI_YIELD_COUPLING:-0.35}
+      SIM_DAYS_PER_SEC: ${SIM_DAYS_PER_SEC:-1}
+      FAULT_RATE: ${FAULT_RATE:-0.05}
+      FAULT_TYPES: ${FAULT_TYPES:-stuck,drift,spike,gap,out_of_range}
+    volumes: ["${RAW_DATA_DIR:-./data/raw}:/data/raw:ro"]
+    ports: ["127.0.0.1:8001:8000"]
+    networks: [data, monitoring]
+    depends_on:
+      redpanda-init: { condition: service_completed_successfully }
+      minio-init: { condition: service_completed_successfully }
+    profiles: ["demo"]
+    deploy: { resources: { limits: { memory: 768m, cpus: "1.0" } } }
+    logging: *logging
+
+  streaming:
+    image: agrosense/streaming:${IMAGE_TAG:-dev}
+    build:
+      <<: *build-common
+      dockerfile: services/streaming/Dockerfile
+      additional_contexts:
+        base: service:spark-base
+    environment:
+      <<: *s3-env
+      KAFKA_BOOTSTRAP: redpanda:9092
+      PYSPARK_SUBMIT_ARGS: --driver-memory 1400m pyspark-shell
+      SPARK_MASTER: local[2]
+      TRIGGER_INTERVAL: 10 seconds
+      WATERMARK_DELAY: 1 day
+      MAX_OFFSETS_PER_TRIGGER: "200000"
+    ports: ["127.0.0.1:4040:4040", "127.0.0.1:9108:9108"]
+    networks: [data, monitoring]
+    depends_on:
+      redpanda-init: { condition: service_completed_successfully }
+      minio-init: { condition: service_completed_successfully }
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:9108/metrics | grep -q 'agrosense_stream_query_active{query=\"silver_sensors\"} 1.0'"]
+      interval: 20s
+      timeout: 5s
+      retries: 6
+      start_period: 90s
+    deploy: { resources: { limits: { memory: 2560m, cpus: "2.0" } } }
+    logging: *logging
