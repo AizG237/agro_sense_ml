@@ -18,8 +18,8 @@ import pandas as pd
 
 from agrosense.mapping import build_catalog
 from agrosense.ndvi import NDVIConfig, simulate_ndvi
+from agrosense.storage import put_parquet
 from simulator.datasets import iter_sensor_15min, load_samples
-from simulator.storage import put_parquet
 
 log = logging.getLogger(__name__)
 

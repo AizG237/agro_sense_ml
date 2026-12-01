@@ -104,3 +104,23 @@ def load_all_hourly(raw_dir: Path) -> pd.DataFrame:
     if not frames:
         raise FileNotFoundError(f"No CAF hourly files found under {raw_dir}")
     return pd.concat(frames, ignore_index=True)
+
+
+def iter_sensor_15min(raw_dir: Path, start=None, end=None, sensors: set[str] | None = None):
+    """Yield (sensor_id, 15-min frame) one sensor at a time (bounded memory), optionally time/sensor-filtered."""
+    for sid, raw in iter_hourly_files(raw_dir):
+        if sensors is not None and sid not in sensors:
+            continue
+        h = parse_hourly(raw, sid)
+        if start is not None:
+            h = h[h["event_time"] >= start - pd.Timedelta(hours=1)]
+        if end is not None:
+            h = h[h["event_time"] < end + pd.Timedelta(hours=1)]
+        if h.empty:
+            continue
+        q = upsample_15min(h)
+        if start is not None:
+            q = q[q["event_time"] >= start]
+        if end is not None:
+            q = q[q["event_time"] < end]
+        yield sid, q.reset_index(drop=True)

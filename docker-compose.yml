@@ -31,6 +31,7 @@ networks:
 volumes:
   redpanda-data: {}
   minio-data: {}
+  postgres-data: {}
 
 services:
   # ------------------------------------------------------------------ data plane
@@ -190,4 +191,100 @@ services:
       retries: 6
       start_period: 90s
     deploy: { resources: { limits: { memory: 2560m, cpus: "2.0" } } }
+    logging: *logging
+
+  # ------------------------------------------------------------------ ML: tracking / registry, training, serving
+  postgres:
+    image: postgres:16.4-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes: [postgres-data:/var/lib/postgresql/data]
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    deploy: { resources: { limits: { memory: 256m, cpus: "0.5" } } }
+    logging: *logging
+
+  mlflow:
+    image: agrosense/mlflow:2.17.2
+    build:
+      <<: *build-common
+      dockerfile: services/mlflow/Dockerfile
+    environment:
+      MLFLOW_BACKEND_STORE_URI: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      MLFLOW_S3_ENDPOINT_URL: http://minio:9000
+      AWS_ACCESS_KEY_ID: ${APP_ACCESS_KEY}
+      AWS_SECRET_ACCESS_KEY: ${APP_SECRET_KEY}
+      AWS_DEFAULT_REGION: us-east-1
+    ports: ["127.0.0.1:5000:5000"]
+    networks: [data]
+    depends_on:
+      postgres: { condition: service_healthy }
+      minio-init: { condition: service_completed_successfully }
+    restart: unless-stopped
+    deploy: { resources: { limits: { memory: 640m, cpus: "1.0" } } }
+    logging: *logging
+
+  api:
+    image: agrosense/api:${IMAGE_TAG:-dev}
+    build:
+      <<: *build-common
+      dockerfile: services/api/Dockerfile
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      MODEL_NAME: agrosense-yield
+      MODEL_ALIAS: champion
+      MODEL_POLL_SECONDS: "30"
+      GUNICORN_WORKERS: "2"
+      GUNICORN_THREADS: "4"
+    ports: ["127.0.0.1:8000:8000"]
+    networks: [data, monitoring]
+    depends_on:
+      mlflow: { condition: service_healthy }
+    restart: unless-stopped
+    deploy: { resources: { limits: { memory: 512m, cpus: "1.0" } } }
+    logging: *logging
+
+  training:
+    image: agrosense/training:${IMAGE_TAG:-dev}
+    build:
+      <<: *build-common
+      dockerfile: services/training/Dockerfile
+      additional_contexts:
+        base: service:spark-base
+    environment:
+      <<: *s3-env
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      RAW_DIR: /data/raw
+      PYSPARK_SUBMIT_ARGS: --driver-memory 1g pyspark-shell
+      GIT_PYTHON_REFRESH: quiet
+      SPARK_MASTER: local[2]
+      NDVI_YIELD_COUPLING: ${NDVI_YIELD_COUPLING:-0.35}
+      CV_FOLDS: ${CV_FOLDS:-5}
+    volumes: ["${RAW_DATA_DIR:-./data/raw}:/data/raw:ro"]
+    networks: [data]
+    depends_on:
+      mlflow: { condition: service_healthy }
+    profiles: ["jobs"]
+    deploy: { resources: { limits: { memory: 2560m, cpus: "2.0" } } }
+    logging: *logging
+
+  loadgen:
+    image: agrosense/simulator:${IMAGE_TAG:-dev}
+    command: ["loadgen"]
+    environment:
+      <<: *s3-env
+      API_URL: http://api:8000
+      LOADGEN_RPS: ${LOADGEN_RPS:-5}
+      LOADGEN_DRIFT: ${LOADGEN_DRIFT:-0}
+    networks: [data, monitoring]
+    depends_on:
+      api: { condition: service_healthy }
+    profiles: ["demo"]
+    deploy: { resources: { limits: { memory: 256m, cpus: "0.5" } } }
     logging: *logging

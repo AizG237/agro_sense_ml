@@ -1,4 +1,4 @@
-"""CLI: python -m simulator {catalog,replay} [...]"""
+"""CLI: python -m simulator {catalog,replay,loadgen} [...]"""
 
 from __future__ import annotations
 
@@ -38,6 +38,10 @@ def main(argv=None) -> int:
     r.add_argument("--fault-rate", type=float, default=float(os.getenv("FAULT_RATE", "0.05")))
     r.add_argument("--fault-types", default=os.getenv("FAULT_TYPES", ",".join(FAULT_TYPES)))
     r.add_argument("--seed", type=int, default=int(os.getenv("FAULT_SEED", "42")))
+    lg = sub.add_parser("loadgen")
+    lg.add_argument("--api", default=os.getenv("API_URL", "http://api:8000"))
+    lg.add_argument("--rps", type=float, default=float(os.getenv("LOADGEN_RPS", "5")))
+    lg.add_argument("--duration", type=float, default=float(os.getenv("LOADGEN_DURATION", "0")) or None)
     a = ap.parse_args(argv)
 
     raw_dir = Path(os.getenv("RAW_DIR", "/data/raw"))
@@ -48,10 +52,16 @@ def main(argv=None) -> int:
         print(json.dumps(run(raw_dir, bucket, _years(a.allowed_years)), default=str))
         return 0
 
-    from simulator.replay import default_live_range, replay, season_ranges
-    from simulator.storage import get_parquet
-
     start_http_server(int(os.getenv("METRICS_PORT", "8000")))
+    if a.cmd == "loadgen":
+        from simulator.loadgen import run as loadgen
+
+        print(json.dumps(loadgen(a.api.rstrip("/"), bucket, a.rps, a.duration)))
+        return 0
+
+    from agrosense.storage import get_parquet
+    from simulator.replay import default_live_range, replay, season_ranges
+
     catalog = get_parquet(bucket, "catalog.parquet")
     ndvi = get_parquet(bucket, "ndvi_archive.parquet")
     if a.start and a.end:

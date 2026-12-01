@@ -21,6 +21,7 @@ Imputation (per measure, first rule that applies wins):
 from __future__ import annotations
 
 import json
+import warnings
 from dataclasses import asdict, dataclass, field
 
 import numpy as np
@@ -164,7 +165,9 @@ def process_sensor_batch(
     for group in (VW_COLS, T_COLS):
         for m in group:
             others = [o for o in group if o != m]
-            other_mean = np.nanmean(np.vstack([clean[o] for o in others]), axis=0) if others else None
+            with warnings.catch_warnings():  # all-NaN columns are expected (sensor outages)
+                warnings.simplefilter("ignore", RuntimeWarning)
+                other_mean = np.nanmean(np.vstack([clean[o] for o in others]), axis=0) if others else None
             ms = state.measures[m]
             with np.errstate(all="ignore"):
                 diffs = clean[m] - other_mean

@@ -30,3 +30,7 @@ def put_parquet(df: pd.DataFrame, bucket: str, key: str) -> None:
 def get_parquet(bucket: str, key: str) -> pd.DataFrame:
     obj = s3_client().get_object(Bucket=bucket, Key=key)
     return pd.read_parquet(io.BytesIO(obj["Body"].read()))
+
+
+def put_bytes(data: bytes, bucket: str, key: str) -> None:
+    s3_client().put_object(Bucket=bucket, Key=key, Body=data)

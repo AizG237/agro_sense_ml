@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from agrosense.caf import iter_hourly_files, parse_hourly, upsample_15min
+from agrosense.caf import iter_sensor_15min  # noqa: F401  (re-exported for the simulator)
 
 KAGGLE_TRAIN, KAGGLE_TEST = "crop_yield_train.csv", "crop_yield_test.csv"
 CROP = "Wheat"
@@ -50,21 +50,3 @@ def load_samples(raw_dir: Path, crop: str = CROP) -> pd.DataFrame:
     if "yield_tpha" not in all_:
         all_["yield_tpha"] = float("nan")
     return all_.drop(columns=["row_idx"]).reset_index(drop=True)
-
-
-def iter_sensor_15min(raw_dir: Path, start: pd.Timestamp | None = None, end: pd.Timestamp | None = None):
-    """Yield (sensor_id, 15-min frame) one sensor at a time (bounded memory)."""
-    for sid, raw in iter_hourly_files(raw_dir):
-        h = parse_hourly(raw, sid)
-        if start is not None:
-            h = h[h["event_time"] >= start - pd.Timedelta(hours=1)]
-        if end is not None:
-            h = h[h["event_time"] < end + pd.Timedelta(hours=1)]
-        if h.empty:
-            continue
-        q = upsample_15min(h)
-        if start is not None:
-            q = q[q["event_time"] >= start]
-        if end is not None:
-            q = q[q["event_time"] < end]
-        yield sid, q.reset_index(drop=True)

@@ -24,6 +24,7 @@ from pyspark.sql.types import BooleanType, DoubleType, StringType, StructField, 
 
 from agrosense.caf import MEASURES
 from agrosense.spark_gold import window_features
+from agrosense.sparkutil import spark_session
 from streaming.metrics import ACTIVE, PrometheusListener
 from streaming.silver import SILVER_DDL, observe_quality, raw_flags_udf, to_silver
 
@@ -49,32 +50,6 @@ def env(k: str, d: str) -> str:
     return os.getenv(k, d)
 
 
-def spark_session() -> SparkSession:
-    b = (
-        SparkSession.builder.appName("agrosense-streaming")
-        .master(env("SPARK_MASTER", "local[2]"))
-        .config("spark.sql.session.timeZone", "UTC")
-        .config("spark.sql.shuffle.partitions", env("SHUFFLE_PARTITIONS", "4"))
-        .config("spark.sql.streaming.metricsEnabled", "true")
-        .config("spark.sql.streaming.stateStore.stateSchemaCheck", "true")
-        .config("spark.ui.port", "4040")
-        .config("spark.local.dir", "/tmp/spark")
-    )
-    endpoint = os.getenv("S3_ENDPOINT_URL")
-    if endpoint:  # MinIO locally; on AWS leave unset and rely on the instance profile
-        b = (
-            b.config("spark.hadoop.fs.s3a.endpoint", endpoint)
-            .config("spark.hadoop.fs.s3a.path.style.access", "true")
-            .config("spark.hadoop.fs.s3a.connection.ssl.enabled", str(endpoint.startswith("https")).lower())
-            .config("spark.hadoop.fs.s3a.access.key", os.environ["AWS_ACCESS_KEY_ID"])
-            .config("spark.hadoop.fs.s3a.secret.key", os.environ["AWS_SECRET_ACCESS_KEY"])
-        )
-    else:
-        b = b.config("spark.hadoop.fs.s3a.aws.credentials.provider", "com.amazonaws.auth.DefaultAWSCredentialsProviderChain")
-    b = b.config("spark.hadoop.fs.s3a.impl", "org.apache.hadoop.fs.s3a.S3AFileSystem").config("spark.hadoop.fs.s3a.fast.upload", "true")
-    return b.getOrCreate()
-
-
 def kafka_stream(spark: SparkSession, topic: str):
     return (
         spark.readStream.format("kafka")
@@ -95,7 +70,7 @@ def main() -> int:
     )
     logging.getLogger("py4j").setLevel(logging.WARNING)
     start_http_server(int(env("METRICS_PORT", "9108")))
-    spark = spark_session()
+    spark = spark_session("agrosense-streaming", shuffle_partitions=env("SHUFFLE_PARTITIONS", "4"))
     spark.sparkContext.setLogLevel(env("SPARK_LOG_LEVEL", "WARN"))
     spark.streams.addListener(PrometheusListener())
 

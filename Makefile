@@ -33,9 +33,15 @@ seed: ## Build reference catalog + NDVI archive, replay the season windows at fu
 	$(DC) run --rm simulator replay --mode backfill
 	@./scripts/wait_for_gold.sh
 
-train: ## Train GBT, log to MLflow, register agrosense-yield@champion, reload the API
+train: ## Train GBT, log to MLflow, register agrosense-yield@champion (API hot-reloads it within 30 s)
 	$(DC) --profile jobs run --rm training
-	-$(DC) restart api
+
+predict: ## Example call to the inference API
+	curl -fsS -X POST http://localhost:8000/predict -H 'Content-Type: application/json' \
+	  -d '{"field_id":"demo","region":"North","season":"Spring","soil_ph":6.4,"nitrogen_content":45,"fertilizer_amount":150}' ; echo
+
+bench: ## API latency benchmark (60 s at 50 req/s from the loadgen container; prints p50/p95/p99)
+	$(DC) --profile demo run --rm --no-deps loadgen loadgen --rps 50 --duration 60
 
 demo: ## Live replay (accelerated) + API load generator; open Grafana on :3000
 	$(DC) --profile demo up -d simulator loadgen
@@ -60,4 +66,4 @@ ls-lake: ## List the data lake content
 clean: ## Remove containers AND volumes (data lake, topics, MLflow) — destructive
 	$(DC) --profile demo --profile jobs --profile build down -v --remove-orphans
 
-.PHONY: help env data fixtures build up down seed train demo demo-faults test logs ls-lake clean
+.PHONY: help env data fixtures build up down seed train predict bench demo demo-faults test logs ls-lake clean

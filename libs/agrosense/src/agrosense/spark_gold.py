@@ -6,9 +6,9 @@ from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
 
 from agrosense.caf import MEASURES
+from agrosense.spark_gold_cols import FEATURE_MEASURES, WINDOWS
+from agrosense.spark_gold_cols import gold_feature_cols as feature_cols
 
-FEATURE_MEASURES = ("vw_30", "vw_60", "t_30", "vw_profile")
-WINDOWS = {"7d": "7 days", "30d": "30 days"}
 SLIDE = "1 day"
 
 
@@ -67,9 +67,18 @@ def window_features(silver: DataFrame, suffix: str) -> DataFrame:
     )
 
 
-def feature_cols(suffix: str) -> list[str]:
-    cols = []
-    for m in FEATURE_MEASURES:
-        cols += [f"{m}_{s}_{suffix}" for s in ("mean", "std", "min", "max", "slope")]
-    cols += [f"{c}_{suffix}" for c in ("gdd_t30", "missing_rate", "fault_count", "imputed_rate", "quality_mean", "n_obs")]
-    return cols
+def cutoff_features(silver_with_cutoff: DataFrame) -> DataFrame:
+    """Batch twin of the streaming gold: the 7 d and 30 d windows ending exactly at each sample's cutoff.
+
+    Input rows: ``sample_id``, ``cutoff_caf`` + silver columns (same aggregation code as streaming,
+    so features computed here and in gold are identical for identical silver rows).
+    """
+    d = with_derived(silver_with_cutoff)
+    out = None
+    for suffix, days in (("7d", 7), ("30d", 30)):
+        w = d.where(
+            (F.col("event_time") >= F.col("cutoff_caf") - F.expr(f"INTERVAL {days} DAYS")) & (F.col("event_time") < F.col("cutoff_caf"))
+        )
+        agg = w.groupBy("sample_id").agg(*feature_aggs(suffix))
+        out = agg if out is None else out.join(agg, "sample_id", "full")
+    return out
