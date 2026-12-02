@@ -98,11 +98,11 @@
                 "color": "red"
               },
               {
-                "value": 0.8,
+                "value": 0.5,
                 "color": "orange"
               },
               {
-                "value": 0.9,
+                "value": 0.7,
                 "color": "green"
               }
             ]
@@ -187,7 +187,7 @@
     {
       "type": "stat",
       "title": "Lignes incomplètes",
-      "description": "",
+      "description": "≥ 1 mesure manquante : ~0,9 par nature sur CAF (profondeurs non instrumentées) — informatif",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -219,15 +219,7 @@
             "steps": [
               {
                 "value": null,
-                "color": "green"
-              },
-              {
-                "value": 0.2,
-                "color": "orange"
-              },
-              {
-                "value": 0.5,
-                "color": "red"
+                "color": "blue"
               }
             ]
           }

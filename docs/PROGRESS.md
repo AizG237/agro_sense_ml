@@ -4,7 +4,7 @@
 |---|---|---|
 | P0 Squelette + pipeline streaming | ✅ (sur fixtures) — à rejouer sur données réelles | gold 7 j / 30 j + colonnes qualité dans MinIO |
 | P1 Training, MLflow, API | ✅ (sur fixtures) | `agrosense-yield` v1 @champion, `/predict` p95 = 10 ms |
-| P2 Observabilité | ⏳ | |
+| P2 Observabilité | ✅ (sur fixtures) | 4 dashboards, 0 panneau vide ; `SensorFaultRateHigh` déclenchée puis résolue |
 | P3 Terraform + CI | ⏳ | |
 | P4 Docs + test clone vierge | ⏳ | |
 
@@ -56,3 +56,34 @@ Lecture honnête : sur fixtures tout le signal vient du NDVI, qui porte le rende
 
 API : 2 workers × 4 threads gunicorn ; bench 60 s à 50 req/s → `/predict` p50 6,8 ms, **p95 10,3 ms**, p99 16,3 ms ;
 `/predict/batch` p95 15,8 ms ; 0 erreur 5xx (les 422 = 1 % de requêtes invalides volontaires).
+
+### P2 — Observabilité
+
+- Prometheus v2.55.1 (10 cibles, toutes UP pendant `make demo`), 5 règles d'enregistrement + 12 alertes,
+  chacune liée à une section du runbook ; Alertmanager v0.27.0 (receiver local, inhibition `TargetDown`).
+- Grafana 11.3.0 : 4 dashboards provisionnés **générés par code** (`scripts/gen_dashboards.py`, `--check` en CI) :
+  Pipeline, Qualité capteurs, Inférence, Infra conteneurs. `scripts/check_dashboards.py` exécute chaque requête
+  de panneau contre Prometheus : **0 panneau vide sur 52** pendant `make demo`. Captures : `docs/img/grafana-*.png`.
+- cAdvisor v0.52.1 lit les conteneurs **via containerd** (namespace `moby`) : la factory Docker de cAdvisor échoue
+  avec le *containerd image store* (Docker récent / Docker Desktop). Le label `service` est dérivé dans Prometheus
+  (label compose s'il existe, sinon nom d'image ; simulateur et loadgen partagent l'image). Pas de compteurs réseau
+  par conteneur dans ce mode → panneau remplacé par le throttling CPU.
+- Simulateur `live` en boucle (`SIM_LOOP=1`) : chaque tour est décalé en temps d'évènement et reprend après le
+  dernier évènement publié (`reference/live_state.json`), donc `make demo-faults` ne republie jamais sous le
+  watermark. Dates décalées > tous les cutoffs : aucun impact sur l'entraînement.
+- Calibrage sur la démo (pas de seuil arbitraire) :
+  - ratio de lignes en défaut ≈ 0,006 à `FAULT_RATE=0.05`, 0,06–0,10 à 0,6 → `SensorFaultRateHigh` =
+    `avg_over_time(ratio[2m]) > 0.04` pendant 1 min (le ratio brut oscillait et remettait le `for` à zéro) ;
+  - « ≥ 1 mesure manquante » ≈ 0,94 **par nature** sur CAF → pas d'alerte dessus, remplacée par `SensorQualityLow`
+    (score qualité < 0,5 ; nominal 0,6–0,7) ;
+  - alerte mémoire sur le **RSS** / limite (le cache de pages de MinIO la rendait permanente) ; MinIO 512m + `GOMEMLIMIT`.
+  - `HostDiskAlmostFull` restreinte à `/` et `/var/lib/docker` (un montage propre au sandbox était plein).
+
+Alerte volontaire (`make demo-faults`, FAULT_RATE=0.6) :
+
+| Étape | Heure (UTC) |
+|---|---|
+| Pannes 60 % injectées | 01:17 (recalibrage), puis 01:34 après redémarrage du conteneur |
+| `SensorFaultRateHigh` reçue par Alertmanager | 01:27:19 (ratio 7,98 %), puis 01:36 |
+| Retour à FAULT_RATE=0.05 | 01:37:50 |
+| Alerte résolue (Alertmanager vide) | 01:39:41 |

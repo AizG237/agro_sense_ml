@@ -203,7 +203,7 @@ def quality() -> Board:
         w=6,
         h=4,
         unit="percentunit",
-        defaults={**th((None, "red"), (0.8, "orange"), (0.9, "green")), "min": 0, "max": 1},
+        defaults={**th((None, "red"), (0.5, "orange"), (0.7, "green")), "min": 0, "max": 1},
     )
     b.add(
         "stat",
@@ -221,7 +221,8 @@ def quality() -> Board:
         w=6,
         h=4,
         unit="percentunit",
-        defaults=th((None, "green"), (0.2, "orange"), (0.5, "red")),
+        defaults=th((None, "blue")),
+        description="≥ 1 mesure manquante : ~0,9 par nature sur CAF (profondeurs non instrumentées) — informatif",
     )
     b.add(
         "stat",
