@@ -1,0 +1,166 @@
+# AgroSense ML — continuous integration.
+# Every push / PR: lint + tests, config checks (Prometheus, Alertmanager,
+# Grafana, Compose), Terraform fmt/validate (no AWS credentials, no plan),
+# Trivy (IaC + images), image build. Push to main also publishes the images
+# to GHCR. Third-party actions are pinned to a commit SHA.
+name: ci
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.11"
+  TERRAFORM_VERSION: "1.9.8"
+  TRIVY_VERSION: "v0.76.2"
+
+jobs:
+  python:
+    name: lint + tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - name: ruff
+        run: |
+          ruff check --output-format=github .
+          ruff format --check .
+      - name: pytest
+        run: python -m pytest -q
+      - name: Grafana dashboards are up to date with their generator
+        run: python scripts/gen_dashboards.py --check
+
+  configs:
+    name: observability + compose configs
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: promtool (config + rules)
+        run: |
+          docker run --rm -v "$PWD/infra/observability/prometheus:/etc/prometheus:ro" \
+            --entrypoint promtool prom/prometheus:v2.55.1 check config /etc/prometheus/prometheus.yml
+      - name: amtool
+        run: |
+          docker run --rm -v "$PWD/infra/observability/alertmanager:/etc/alertmanager:ro" \
+            --entrypoint amtool prom/alertmanager:v0.27.0 check-config /etc/alertmanager/alertmanager.yml
+      - name: every alert has a runbook section
+        run: |
+          missing=0
+          for a in $(grep -oP '^\s*- alert: \K\w+' infra/observability/prometheus/rules/*.yml); do
+            anchor=$(echo "$a" | tr '[:upper:]' '[:lower:]')
+            grep -qiE "^#+ .*\b$a\b|id=\"$anchor\"" docs/runbook.md || { echo "::error::no runbook section for $a"; missing=1; }
+          done
+          exit $missing
+      - name: docker compose config
+        run: |
+          cp .env.example .env
+          docker compose --profile build --profile demo --profile jobs config -q
+
+  terraform:
+    name: terraform fmt + validate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+      - run: terraform fmt -check -recursive -diff infra/terraform
+      - name: validate (no backend, no credentials)
+        run: |
+          for d in infra/terraform/envs/* infra/terraform/modules/*; do
+            echo "::group::$d"
+            terraform -chdir="$d" init -backend=false -input=false -no-color
+            terraform -chdir="$d" validate -no-color
+            echo "::endgroup::"
+          done
+
+  trivy-config:
+    name: trivy (IaC + Dockerfiles)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          cache: true
+      - name: misconfigurations (HIGH/CRITICAL block; accepted risks in .trivyignore)
+        run: |
+          for d in infra services; do
+            trivy config --severity HIGH,CRITICAL --exit-code 1 --ignorefile .trivyignore "$d"
+          done
+
+  images:
+    name: build + scan images
+    runs-on: ubuntu-24.04
+    needs: [python, configs]
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE_TAG: ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: free disk space (Spark images are ~3 GB)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: build (same path as `make build`)
+        run: |
+          cp .env.example .env
+          docker compose --profile build build spark-base
+          docker compose --profile build --profile demo --profile jobs build
+          docker images 'agrosense/*'
+      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          cache: true
+      - name: vulnerability gate (fixable CRITICAL) on the images we fully own
+        run: |
+          for img in agrosense/api:ci agrosense/simulator:ci; do
+            trivy image --scanners vuln --ignore-unfixed --severity CRITICAL --exit-code 1 "$img"
+          done
+      - name: vulnerability report (upstream-bound images, see docs/adr/0010-image-vulnerability-policy.md)
+        run: |
+          {
+            echo "## Trivy — fixable HIGH/CRITICAL per image"
+            echo '| image | CRITICAL | HIGH |'
+            echo '|---|---|---|'
+            for img in $(docker images 'agrosense/*' --format '{{.Repository}}:{{.Tag}}' | sort -u); do
+              trivy image --quiet --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL --format json "$img" > r.json
+              c=$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity=="CRITICAL")] | length' r.json)
+              h=$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity=="HIGH")] | length' r.json)
+              echo "| $img | $c | $h |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: push to GHCR (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          for svc in spark-base simulator streaming api training; do
+            for tag in "${GITHUB_SHA::12}" latest; do
+              docker tag "agrosense/$svc:ci" "ghcr.io/$owner/agrosense-$svc:$tag"
+              docker push -q "ghcr.io/$owner/agrosense-$svc:$tag"
+            done
+          done
+          for tag in "${GITHUB_SHA::12}" latest; do
+            docker tag agrosense/mlflow:2.17.2 "ghcr.io/$owner/agrosense-mlflow:$tag"
+            docker push -q "ghcr.io/$owner/agrosense-mlflow:$tag"
+          done

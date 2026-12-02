@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 # Build context: repository root (needs libs/agrosense).
-FROM python:3.11.10-slim-bookworm AS builder
+FROM python:3.11.16-slim-trixie AS builder
 ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 RUN python -m venv /opt/venv
 ENV PATH=/opt/venv/bin:$PATH
@@ -9,7 +9,7 @@ RUN pip install -r /tmp/requirements.txt
 COPY libs/agrosense /tmp/agrosense
 RUN pip install --no-deps /tmp/agrosense
 
-FROM python:3.11.10-slim-bookworm AS runtime
+FROM python:3.11.16-slim-trixie AS runtime
 LABEL org.opencontainers.image.title="agrosense-simulator" \
       org.opencontainers.image.source="https://github.com/AizG237/agro_sense_ml"
 ENV PATH=/opt/venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/app/src

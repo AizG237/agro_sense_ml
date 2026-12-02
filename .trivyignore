@@ -1,0 +1,22 @@
+# Accepted Trivy misconfiguration findings (trivy config, HIGH/CRITICAL).
+# Every entry is a deliberate cost/complexity trade-off for a single-host
+# student deployment; revisit before any production use.
+
+# AWS-0104: security-group egress to 0.0.0.0/0 on 80/443.
+# The host must reach SSM, ECR, CloudWatch and OS mirrors; without a NAT
+# gateway or ~7 interface endpoints (~50 USD/month) there is no fixed CIDR.
+# Inbound is fully closed (no rule at all).
+AVD-AWS-0104
+
+# AWS-0164: public IP on the subnet. Same reason (no NAT gateway); the
+# security group has no inbound rule, access is SSM only. See ADR 0004.
+AVD-AWS-0164
+
+# AWS-0132: S3 encrypted with SSE-S3 (AES256) rather than a customer-managed
+# KMS key. Data is non-personal agronomic data; a CMK adds 1 USD/month plus
+# per-request cost and key-policy management.
+AVD-AWS-0132
+
+# AWS-0136: SNS topic uses the AWS-managed key alias/aws/sns, not a CMK.
+# The topic only carries alarm notifications.
+AVD-AWS-0136

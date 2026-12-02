@@ -7,4 +7,5 @@ ENV PYTHONPATH=/app/src:$PYTHONPATH
 EXPOSE 4040 9108
 HEALTHCHECK --interval=20s --timeout=5s --start-period=90s --retries=6 \
   CMD curl -fs http://localhost:9108/metrics >/dev/null || exit 1
+USER spark
 CMD ["python3", "-m", "streaming.app"]

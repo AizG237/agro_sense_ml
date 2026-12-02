@@ -1,14 +1,14 @@
 # syntax=docker/dockerfile:1.7
 # MLflow tracking server + model registry. Backend store: Postgres; artifacts: S3/MinIO, proxied by the
 # server (--serve-artifacts) so clients (training, API) never need object-store credentials.
-FROM python:3.11.10-slim-bookworm AS builder
+FROM python:3.11.16-slim-trixie AS builder
 ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 RUN python -m venv /opt/venv
 ENV PATH=/opt/venv/bin:$PATH
 COPY services/mlflow/requirements.txt /tmp/requirements.txt
 RUN pip install -r /tmp/requirements.txt
 
-FROM python:3.11.10-slim-bookworm
+FROM python:3.11.16-slim-trixie
 ENV PATH=/opt/venv/bin:$PATH PYTHONUNBUFFERED=1 HOME=/tmp
 RUN groupadd -g 10001 app && useradd -u 10001 -g app -M -s /usr/sbin/nologin app
 COPY --from=builder /opt/venv /opt/venv
