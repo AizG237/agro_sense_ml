@@ -87,3 +87,32 @@ Alerte volontaire (`make demo-faults`, FAULT_RATE=0.6) :
 | `SensorFaultRateHigh` reçue par Alertmanager | 01:27:19 (ratio 7,98 %), puis 01:36 |
 | Retour à FAULT_RATE=0.05 | 01:37:50 |
 | Alerte résolue (Alertmanager vide) | 01:39:41 |
+
+### P3 — Terraform + CI
+
+**Terraform** (`infra/terraform`) : 6 modules (`network`, `storage`, `ecr`, `compute`,
+`monitoring`, `budget`) assemblés par `envs/dev`. `terraform fmt -check` et `terraform validate`
+passent sur la racine et sur chaque module (Terraform 1.9.8, provider AWS 5.82.2). **Aucun
+`plan` ni `apply`** : pas de compte AWS, conformément à la consigne.
+
+Choix structurants (ADR 0004) : une EC2 t3.large + Docker Compose, aucune règle entrante,
+accès SSM uniquement, pas de NAT (≈ 33 USD/mois évités), endpoint S3 gratuit, IMDSv2, disque
+chiffré, rôle IAM limité aux deux buckets, aux dépôts ECR et au groupe de logs. Coût estimé
+≈ 73 USD/mois en continu à Paris → budget par défaut 80 USD avec alertes à 80 % (réel) et
+100 % (prévision).
+
+**CI** (`.github/workflows/ci.yml`, actions épinglées par SHA) :
+
+| Job | Contenu |
+|---|---|
+| lint + tests | ruff check/format, pytest (27), `gen_dashboards.py --check` |
+| configs | promtool (17 règles), amtool, chaque alerte a sa section dans `docs/runbook.md`, `docker compose config` |
+| terraform | fmt + init sans backend + validate, racine et modules |
+| trivy config | IaC + Dockerfiles, HIGH/CRITICAL bloquants, exceptions justifiées dans `.trivyignore` |
+| images | build identique à `make build`, barrière Trivy (CRITICAL corrigibles) sur `api`/`simulator`, tableau par image dans le résumé, push GHCR sur `main` |
+
+**Vulnérabilités** (ADR 0010) : le premier scan trouvait 7 CRITICAL corrigibles dans `api` et
+`simulator` (paquets Debian bookworm). Passage à `python:3.11.16-slim-trixie` → 0. Restent hors
+barrière : MLflow 2.17.2 (6 CVE, correctifs uniquement en 3.x) et les images Spark (JARs amont).
+Non-régression vérifiée après le changement de base : stack *healthy*, `/predict` sert
+`agrosense-yield@champion`, simulateur ≈ 576 msg/s.
