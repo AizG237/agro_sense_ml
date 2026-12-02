@@ -5,7 +5,7 @@
 | P0 Squelette + pipeline streaming | ✅ (sur fixtures) — à rejouer sur données réelles | gold 7 j / 30 j + colonnes qualité dans MinIO |
 | P1 Training, MLflow, API | ✅ (sur fixtures) | `agrosense-yield` v1 @champion, `/predict` p95 = 10 ms |
 | P2 Observabilité | ✅ (sur fixtures) | 4 dashboards, 0 panneau vide ; `SensorFaultRateHigh` déclenchée puis résolue |
-| P3 Terraform + CI | ⏳ | |
+| P3 Terraform + CI | ✅ | `terraform validate` OK (racine + 6 modules) ; CI verte, run 46805482529 (5/5 jobs) |
 | P4 Docs + test clone vierge | ⏳ | |
 
 ## Journal
