@@ -1,0 +1,25 @@
+#!/bin/bash
+# Bootstraps the AgroSense host: Docker + compose plugin, container logs to
+# CloudWatch. The stack itself is deployed through SSM (see docs/runbook.md).
+set -euxo pipefail
+
+dnf install -y docker git
+mkdir -p /usr/local/lib/docker/cli-plugins
+curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-compose \
+  "https://github.com/docker/compose/releases/download/v${compose_ver}/docker-compose-linux-x86_64"
+chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+
+cat > /etc/docker/daemon.json <<JSON
+{
+  "log-driver": "awslogs",
+  "log-opts": {
+    "awslogs-region": "${region}",
+    "awslogs-group": "${log_group_name}",
+    "tag": "{{.Name}}",
+    "mode": "non-blocking"
+  }
+}
+JSON
+
+systemctl enable --now docker
+usermod -aG docker ssm-user 2>/dev/null || true

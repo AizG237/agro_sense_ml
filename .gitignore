@@ -31,3 +31,6 @@ derby.log
 .vscode/
 .DS_Store
 docker-compose.override.yml
+*.tfvars
+!*.tfvars.example
+.terraform.lock.hcl.bak
