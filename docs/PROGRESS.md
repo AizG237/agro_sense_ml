@@ -98,7 +98,7 @@ passent sur la racine et sur chaque module (Terraform 1.9.8, provider AWS 5.82.2
 Choix structurants (ADR 0004) : une EC2 t3.large + Docker Compose, aucune règle entrante,
 accès SSM uniquement, pas de NAT (≈ 33 USD/mois évités), endpoint S3 gratuit, IMDSv2, disque
 chiffré, rôle IAM limité aux deux buckets, aux dépôts ECR et au groupe de logs. Coût estimé
-≈ 73 USD/mois en continu à Paris → budget par défaut 80 USD avec alertes à 80 % (réel) et
+≈ 78 USD/mois en continu à Paris (IPv4 publique comprise, corrigé en P4) → budget par défaut 80 USD avec alertes à 80 % (réel) et
 100 % (prévision).
 
 **CI** (`.github/workflows/ci.yml`, actions épinglées par SHA) :

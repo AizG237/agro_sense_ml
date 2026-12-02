@@ -14,7 +14,7 @@ identique en local et sur le cloud.
 
 | Option | Pour | Contre |
 |---|---|---|
-| **EC2 + Docker Compose** | même `docker-compose.yml` qu'en local ; un seul hôte à surveiller ; ≈ 73 USD/mois en continu à Paris (t3.large ≈ 69 + 40 Go gp3 ≈ 4), moins de 1 USD pour une démo de quelques heures | pas de haute disponibilité ; mise à l'échelle verticale uniquement |
+| **EC2 + Docker Compose** | même `docker-compose.yml` qu'en local ; un seul hôte à surveiller ; ≈ 78 USD/mois en continu à Paris (t3.large ≈ 69 + 40 Go gp3 ≈ 4 + IPv4 publique ≈ 3,6 + S3/ECR/CloudWatch ≈ 2, détail dans `docs/architecture.md`), ≈ 0,10 USD par heure de démo | pas de haute disponibilité ; mise à l'échelle verticale uniquement |
 | ECS Fargate | pas d'hôte à gérer ; mise à l'échelle par service | réécriture en task definitions ; Spark et Redpanda (stateful) mal adaptés à Fargate ; Fargate plus cher à mémoire égale ; ALB ≈ 18 USD/mois |
 | EKS | standard industriel | plan de contrôle seul ≈ 73 USD/mois ; complexité sans rapport avec le périmètre |
 

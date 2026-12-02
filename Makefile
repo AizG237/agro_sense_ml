@@ -63,7 +63,13 @@ logs: ## Follow logs (S=service to filter)
 ls-lake: ## List the data lake content
 	$(MC) 'mc alias set l http://minio:9000 $$MINIO_ROOT_USER $$MINIO_ROOT_PASSWORD >/dev/null; mc du --depth 2 l/; mc ls -r l/gold | tail -5'
 
+inspect: ## Summary of silver/gold tables (row counts, quality columns), read through Spark
+	$(DC) run --rm --no-deps -v ./scripts:/scripts:ro streaming python3 /scripts/inspect_lake.py
+
+alerts: ## List alerts held by Alertmanager (name, severity, state, start)
+	python3 scripts/alerts.py
+
 clean: ## Remove containers AND volumes (data lake, topics, MLflow) — destructive
 	$(DC) --profile demo --profile jobs --profile build down -v --remove-orphans
 
-.PHONY: help env data fixtures build up down seed train predict bench demo demo-faults test logs ls-lake clean
+.PHONY: help env data fixtures build up down seed train predict bench demo demo-faults test logs ls-lake inspect alerts clean
