@@ -2,6 +2,10 @@
 
 * ``--mode backfill``: as fast as possible (``make seed``), over the season windows of the catalog;
 * ``--mode live``: accelerated real time, ``SIM_DAYS_PER_SEC`` simulated days per wall-clock second.
+  With ``SIM_LOOP=1`` (demo) the live range is replayed forever; each lap is shifted forward in event
+  time (whole multiples of the range length) and starts after the last published event (persisted in
+  ``reference/live_state.json``), so a restarted simulator (``make demo-faults``) never publishes data behind the streaming watermark.
+  Shifted event times are later than every training cutoff: they never reach the training set.
 
 Messages are keyed by ``sensor_id`` (sensors.raw) / ``field_id`` (satellite.ndvi) and carry the
 ``event_time``; event time is what the streaming job windows on, never the arrival time.
@@ -100,6 +104,8 @@ def replay(
     speed_days_per_sec: float = 0.0,
     topic_sensors: str = "sensors.raw",
     topic_ndvi: str = "satellite.ndvi",
+    shift: pd.Timedelta = pd.Timedelta(0),
+    on_progress=None,
 ) -> dict:
     p = _producer(bootstrap)
     SPEED.set(speed_days_per_sec)
@@ -107,7 +113,7 @@ def replay(
     total = {"sensors": 0, "ndvi": 0}
     step_wall = (1.0 / (96 * speed_days_per_sec)) if speed_days_per_sec > 0 else 0.0
     for start, end in ranges:
-        log.info("replaying %s -> %s (speed=%s d/s, fault_rate=%s)", start, end, speed_days_per_sec, fault_cfg.rate)
+        log.info("replaying %s -> %s (shift=%s, speed=%s d/s, fault_rate=%s)", start, end, shift, speed_days_per_sec, fault_cfg.rate)
         data = load_range(raw_dir, start, end, fault_cfg)
         nd = ndvi[(ndvi["event_time"] >= start) & (ndvi["event_time"] < end)].sort_values("event_time")
         nd_rows = nd.to_dict("records")
@@ -126,13 +132,14 @@ def replay(
                     {
                         "field_id": r["field_id"],
                         "sample_id": r["sample_id"],
-                        "event_time": r["event_time"].isoformat(),
+                        "event_time": (r["event_time"] + shift).isoformat(),
                         "ndvi": _clean(r["ndvi"]),
                         "cloud": bool(r["cloud"]),
                     },
                 )
                 total["ndvi"] += 1
                 j += 1
+            ts = ts + shift
             iso = ts.isoformat()
             for rec in g.itertuples(index=False):
                 msg = {"sensor_id": rec[0], "event_time": iso}
@@ -142,6 +149,8 @@ def replay(
             total["sensors"] += len(g)
             SIM_TIME.set(ts.timestamp())
             p.poll(0)
+            if on_progress and ts.hour == 0 and ts.minute == 0:  # once per simulated day
+                on_progress(ts)
             if step_wall:
                 t_next += step_wall
                 delay = t_next - time.monotonic()
@@ -159,3 +168,11 @@ def default_live_range(catalog: pd.DataFrame, days: int) -> list[tuple[pd.Timest
     """Live demo: continue right after the last seeded window, so the watermark keeps moving forward."""
     last_end = season_ranges(catalog)[-1][1]
     return [(last_end, last_end + pd.Timedelta(days=days))]
+
+
+def lap_shift(start: pd.Timestamp, end: pd.Timestamp, last: pd.Timestamp | None) -> pd.Timedelta:
+    """Smallest shift k * (end - start), k >= 0, such that the shifted lap starts after ``last``."""
+    if last is None or last < start:
+        return pd.Timedelta(0)
+    length = end - start
+    return length * (math.floor((last - start) / length) + 1)

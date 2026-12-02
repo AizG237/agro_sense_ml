@@ -35,6 +35,7 @@ def main(argv=None) -> int:
     r.add_argument("--start", default=os.getenv("SIM_START"))
     r.add_argument("--end", default=os.getenv("SIM_END"))
     r.add_argument("--live-days", type=int, default=int(os.getenv("SIM_LIVE_DAYS", "365")))
+    r.add_argument("--loop", action=argparse.BooleanOptionalAction, default=os.getenv("SIM_LOOP", "0") == "1")
     r.add_argument("--fault-rate", type=float, default=float(os.getenv("FAULT_RATE", "0.05")))
     r.add_argument("--fault-types", default=os.getenv("FAULT_TYPES", ",".join(FAULT_TYPES)))
     r.add_argument("--seed", type=int, default=int(os.getenv("FAULT_SEED", "42")))
@@ -59,8 +60,8 @@ def main(argv=None) -> int:
         print(json.dumps(loadgen(a.api.rstrip("/"), bucket, a.rps, a.duration)))
         return 0
 
-    from agrosense.storage import get_parquet
-    from simulator.replay import default_live_range, replay, season_ranges
+    from agrosense.storage import get_bytes, get_parquet, put_bytes
+    from simulator.replay import default_live_range, lap_shift, replay, season_ranges
 
     catalog = get_parquet(bucket, "catalog.parquet")
     ndvi = get_parquet(bucket, "ndvi_archive.parquet")
@@ -72,16 +73,25 @@ def main(argv=None) -> int:
         ranges = default_live_range(catalog, a.live_days)
     faults = FaultConfig(rate=a.fault_rate, types=tuple(t.strip() for t in a.fault_types.split(",") if t.strip()), seed=a.seed)
     speed = 0.0 if a.mode == "backfill" else a.speed
-    total = replay(
-        raw_dir,
-        os.getenv("KAFKA_BOOTSTRAP", "redpanda:9092"),
-        ranges,
-        ndvi,
-        faults,
-        speed,
-        os.getenv("TOPIC_SENSORS", "sensors.raw"),
-        os.getenv("TOPIC_NDVI", "satellite.ndvi"),
-    )
+    bootstrap = os.getenv("KAFKA_BOOTSTRAP", "redpanda:9092")
+    topics = (os.getenv("TOPIC_SENSORS", "sensors.raw"), os.getenv("TOPIC_NDVI", "satellite.ndvi"))
+    looping = a.loop and a.mode == "live" and len(ranges) == 1
+    state_key = "live_state.json"
+
+    def last_published() -> pd.Timestamp | None:
+        raw = get_bytes(bucket, state_key)
+        return pd.Timestamp(json.loads(raw)["last_event_time"]) if raw else None
+
+    def save_progress(ts: pd.Timestamp) -> None:
+        put_bytes(json.dumps({"last_event_time": ts.isoformat()}).encode(), bucket, state_key)
+
+    while True:
+        shift = lap_shift(*ranges[0], last_published()) if looping else pd.Timedelta(0)
+        total = replay(
+            raw_dir, bootstrap, ranges, ndvi, faults, speed, *topics, shift=shift, on_progress=save_progress if looping else None
+        )
+        if not looping:
+            break
     print(json.dumps({"mode": a.mode, "ranges": [(str(s), str(e)) for s, e in ranges], **total}))
     return 0
 

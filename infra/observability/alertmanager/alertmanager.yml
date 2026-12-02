@@ -1,0 +1,22 @@
+# AgroSense ML — Alertmanager. Local stack: no external notifier (no secrets in the repo);
+# alerts are visible in the Alertmanager UI (:9093), in Grafana and via `make alerts`.
+# In AWS the "default" receiver is replaced by an SNS/e-mail integration (see docs/runbook.md).
+route:
+  receiver: default
+  group_by: [alertname, severity]
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 4h
+  routes:
+    - matchers: [severity="critical"]
+      receiver: default
+      group_wait: 0s
+
+receivers:
+  - name: default
+
+inhibit_rules:
+  # a dead target explains every other alert of the same job
+  - source_matchers: [alertname="TargetDown"]
+    target_matchers: [severity="warning"]
+    equal: [job]

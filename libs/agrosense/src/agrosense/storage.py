@@ -34,3 +34,12 @@ def get_parquet(bucket: str, key: str) -> pd.DataFrame:
 
 def put_bytes(data: bytes, bucket: str, key: str) -> None:
     s3_client().put_object(Bucket=bucket, Key=key, Body=data)
+
+
+def get_bytes(bucket: str, key: str) -> bytes | None:
+    """Object content, or None if the key does not exist."""
+    c = s3_client()
+    try:
+        return c.get_object(Bucket=bucket, Key=key)["Body"].read()
+    except c.exceptions.NoSuchKey:
+        return None

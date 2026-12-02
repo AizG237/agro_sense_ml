@@ -1,0 +1,121 @@
+# AgroSense ML — recording + alerting rules. Every alert links to a runbook section (docs/runbook.md).
+groups:
+  - name: agrosense-recording
+    rules:
+      - record: agrosense:api_requests:rate5m
+        expr: sum by (endpoint, status) (rate(agrosense_api_requests_total[5m]))
+      - record: agrosense:api_5xx_ratio:rate5m
+        expr: |
+          sum(rate(agrosense_api_requests_total{status=~"5.."}[5m]))
+            / clamp_min(sum(rate(agrosense_api_requests_total[5m])), 1e-9)
+      - record: agrosense:api_latency_p95:5m
+        expr: histogram_quantile(0.95, sum by (le, endpoint) (rate(agrosense_api_request_duration_seconds_bucket{endpoint=~"/predict.*"}[5m])))
+      - record: agrosense:stream_seconds_since_progress
+        expr: time() - agrosense_stream_last_progress_timestamp_seconds
+      # RSS (anonymous memory) vs. limit: page cache is reclaimable and would make IO-heavy services
+      # (MinIO, Redpanda) look permanently "full".
+      - record: agrosense:container_memory_usage_ratio
+        expr: |
+          max by (service) (container_memory_rss{service!=""})
+            / max by (service) (container_spec_memory_limit_bytes{service!=""} > 0)
+
+  - name: agrosense-pipeline
+    rules:
+      - alert: TargetDown
+        expr: up{job=~"api|streaming|redpanda|minio"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.job }} is down (scrape failing)"
+          runbook: docs/runbook.md#targetdown
+      - alert: StreamingQueryInactive
+        expr: agrosense_stream_query_active == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "Spark query {{ $labels.query }} is not running"
+          runbook: docs/runbook.md#streamingqueryinactive
+      - alert: StreamingStalled
+        expr: agrosense:stream_seconds_since_progress > 180
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "Spark query {{ $labels.query }} made no progress for {{ $value | humanizeDuration }}"
+          runbook: docs/runbook.md#streamingstalled
+      - alert: KafkaConsumerLagHigh
+        expr: agrosense_stream_kafka_offsets_behind_latest > 500000
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.query }} is {{ $value }} offsets behind latest"
+          runbook: docs/runbook.md#kafkaconsumerlaghigh
+
+  - name: agrosense-data-quality
+    rules:
+      - alert: SensorFaultRateHigh
+        # calibrated on the demo: ~0.006 at FAULT_RATE=0.05, 0.06-0.10 at FAULT_RATE=0.6 (`make demo-faults`)
+        expr: avg_over_time(agrosense_quality_faulty_ratio[2m]) > 0.04
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of silver rows flagged faulty (stuck/spike/out-of-range)"
+          description: QC layer detects many faulty readings; check the simulator FAULT_RATE or the sensor fleet.
+          runbook: docs/runbook.md#sensorfaultratehigh
+      # "rows with >= 1 missing measure" is ~0.9 by nature on CAF (some depths are never instrumented),
+      # so missing data is alerted through the quality score, which weights missing values by measure.
+      - alert: SensorQualityLow
+        expr: agrosense_quality_score_mean < 0.5
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Mean silver quality score is {{ $value | printf \"%.2f\" }} (< 0.5)"
+          runbook: docs/runbook.md#sensorqualitylow
+
+  - name: agrosense-serving
+    rules:
+      - alert: ModelNotLoaded
+        expr: max(agrosense_api_model_loaded) == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "The API has no champion model loaded (/ready returns 503)"
+          runbook: docs/runbook.md#modelnotloaded
+      - alert: ApiHighErrorRate
+        expr: agrosense:api_5xx_ratio:rate5m > 0.05
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of API requests return 5xx"
+          runbook: docs/runbook.md#apihigherrorrate
+      - alert: ApiHighLatency
+        expr: agrosense:api_latency_p95:5m > 0.25
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "p95 latency of {{ $labels.endpoint }} is {{ $value | humanizeDuration }} (SLO 250 ms)"
+          runbook: docs/runbook.md#apihighlatency
+      - alert: FeatureDrift
+        expr: max by (feature) (agrosense_api_feature_drift_zscore) > 1
+        for: 3m
+        labels: { severity: warning }
+        annotations:
+          summary: "Input drift on {{ $labels.feature }}: |Δmean| = {{ $value | printf \"%.2f\" }} train std"
+          runbook: docs/runbook.md#featuredrift
+
+  - name: agrosense-infra
+    rules:
+      - alert: ContainerMemoryNearLimit
+        expr: agrosense:container_memory_usage_ratio > 0.9
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.service }} uses {{ $value | humanizePercentage }} of its memory limit"
+          runbook: docs/runbook.md#containermemorynearlimit
+      - alert: HostDiskAlmostFull
+        expr: |
+          node_filesystem_avail_bytes{mountpoint=~"/|/var/lib/docker"} / node_filesystem_size_bytes{mountpoint=~"/|/var/lib/docker"} < 0.1
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Less than 10 % disk left on {{ $labels.mountpoint }}"
+          runbook: docs/runbook.md#hostdiskalmostfull
