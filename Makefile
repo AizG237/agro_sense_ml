@@ -14,8 +14,11 @@ env: ## Create .env from .env.example with random secrets (no overwrite)
 data: ## Extract the raw archives found in data/raw (CAF + Kaggle)
 	@cd data/raw && for z in *.zip; do [ -f "$$z" ] && unzip -n -q "$$z" -d "$${z%.zip}" && echo "extracted $$z"; done; true
 
-fixtures: ## Generate format-identical synthetic data in data/fixtures (CI / no real data)
-	python3 scripts/make_fixtures.py --out data/fixtures
+fixtures: env ## Generate format-identical synthetic data in data/fixtures (runs in the simulator image)
+	$(DC) --profile demo build simulator
+	mkdir -p data/fixtures
+	$(DC) --profile demo run --rm --no-deps --user "$$(id -u):$$(id -g)" --entrypoint python \
+	  -v ./scripts:/scripts:ro -v ./data/fixtures:/out simulator /scripts/make_fixtures.py --out /out
 
 build: env ## Build all images
 	$(DC) --profile build build spark-base
