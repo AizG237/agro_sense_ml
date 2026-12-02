@@ -19,7 +19,9 @@ Schémas, flux, budget mémoire et coûts : [`docs/architecture.md`](docs/archit
 
 - Docker Engine ≥ 24 avec Compose v2 et BuildKit ; ≥ 8 Go de RAM pour Docker ; ≈ 20 Go de disque.
 - `make`, `openssl`, `curl`, `python3` sur l'hôte. Python 3.11 seulement pour `make test`.
-- Premier build : ≈ 15–25 min (MinIO compilé depuis les sources, image Spark et connecteurs).
+- Premier build : de 4 min (mesuré, machine rapide) à ≈ 25 min (MinIO compilé depuis les sources, image Spark et connecteurs).
+- cAdvisor lit les conteneurs via containerd (ADR 0008). `make env` détecte le socket ; sinon
+  régler `CADVISOR_CONTAINERD_SOCKET` dans `.env` (le dashboard *Infra conteneurs* reste vide sinon).
 
 ## Démarrage rapide
 

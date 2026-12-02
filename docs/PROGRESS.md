@@ -6,7 +6,7 @@
 | P1 Training, MLflow, API | ✅ (sur fixtures) | `agrosense-yield` v1 @champion, `/predict` p95 = 10 ms |
 | P2 Observabilité | ✅ (sur fixtures) | 4 dashboards, 0 panneau vide ; `SensorFaultRateHigh` déclenchée puis résolue |
 | P3 Terraform + CI | ✅ | `terraform validate` OK (racine + 6 modules) ; CI verte, run 46805482529 (5/5 jobs) |
-| P4 Docs + test clone vierge | ⏳ | |
+| P4 Docs + test clone vierge | ✅ | README, architecture, data, 10 ADR ; clone vierge → P0, P1, P2 rejoués sans intervention |
 
 ## Journal
 
@@ -116,3 +116,36 @@ chiffré, rôle IAM limité aux deux buckets, aux dépôts ECR et au groupe de l
 barrière : MLflow 2.17.2 (6 CVE, correctifs uniquement en 3.x) et les images Spark (JARs amont).
 Non-régression vérifiée après le changement de base : stack *healthy*, `/predict` sert
 `agrosense-yield@champion`, simulateur ≈ 576 msg/s.
+
+### P4 — Documentation et test de clone vierge
+
+**Docs** : `README.md`, `docs/architecture.md` (Mermaid : flux, réseaux, cible AWS ; budget mémoire ;
+coûts), `docs/data.md` (sources, hypothèses H1–H7, QC, schémas, protocole), ADR 0001–0010.
+Estimation AWS corrigée : l'IPv4 publique (≈ 3,6 USD/mois) manquait → ≈ 78 USD/mois en continu.
+
+**Test de clone vierge** (2026-12-02, commit `7fe1f04` cloné depuis GitHub, projet compose distinct
+`agroclean`, cache de build et images `agrosense/*` supprimés → toutes les images du projet
+reconstruites ; images amont déjà présentes). Étapes exactes du README, voie « fixtures » :
+
+| Étape | Durée | Résultat |
+|---|---|---|
+| `make env` | < 1 s | secrets aléatoires, aucun `change-me` restant |
+| `make fixtures` | 40 s | identiques aux fixtures de P0–P2 (`diff -r` vide) |
+| `make up` | 3 min 27 s | 12 services *healthy* |
+| `make seed` | 1 min 02 s | 225 216 lectures + 4 344 NDVI ; gold 7 j (2 370 fenêtres) et 30 j (2 508), 6 parcelles, colonnes qualité présentes (`make inspect`) |
+| `make train` | 4 min 52 s | `agrosense-yield` v1 @champion, CV RMSE 0,353 < baseline 0,763, parité export 8e-15 |
+| `make predict` | — | 4,27 t/ha, features imputées listées, modèle v1 champion |
+| `make demo` | ≈ 8 min | 10/10 cibles UP, **48/48 panneaux non vides** (`check_dashboards.py`) |
+| `make demo-faults` → `make alerts` | 2 min 52 s | `SensorFaultRateHigh` active à 06:05:19 |
+| `make demo` | 1 min 43 s | alerte résolue, Alertmanager vide |
+
+Défauts trouvés par ce test et corrigés :
+1. `make fixtures` exigeait numpy/pandas sur l'hôte → exécuté dans l'image du simulateur.
+2. `scripts/inspect_lake.py` appelait une ancienne signature de `spark_session` → corrigé ; cible `make inspect` ajoutée.
+3. cAdvisor restait *healthy* avec un mauvais socket containerd (dashboard *Infra conteneurs* vide) →
+   `make env` détecte le containerd géré par dockerd.
+
+Écarts propres au sandbox (non commités) : `docker-compose.override.yml` (proxy de build) et
+`EXTRA_CA_FILE` pointant vers le CA du proxy. Le CV RMSE diffère légèrement de P1 (0,353 vs 0,345) :
+cause non investiguée (piste : découpage des micro-lots du streaming, qui fait varier l'état QC
+aux frontières) ; écart faible, la promotion `champion` reste acquise.

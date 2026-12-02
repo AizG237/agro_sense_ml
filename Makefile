@@ -9,7 +9,11 @@ help: ## List targets
 env: ## Create .env from .env.example with random secrets (no overwrite)
 	@test -f .env && echo ".env exists, keeping it" || { cp .env.example .env; \
 	  for k in change-me-minio-root change-me-app-secret change-me-postgres change-me-grafana; do \
-	    sed -i.bak "s/$$k/$$(openssl rand -hex 16)/" .env; done; rm -f .env.bak; echo ".env created"; }
+	    sed -i.bak "s/$$k/$$(openssl rand -hex 16)/" .env; done; rm -f .env.bak; echo ".env created"; \
+	  s=/var/run/docker/containerd/containerd.sock; \
+	  if [ ! -S /run/containerd/containerd.sock ] && [ -S $$s ]; then \
+	    sed -i.bak "s#^CADVISOR_CONTAINERD_SOCKET=.*#CADVISOR_CONTAINERD_SOCKET=$$s#" .env; rm -f .env.bak; \
+	    echo "cAdvisor: using dockerd-managed containerd ($$s)"; fi; }
 
 data: ## Extract the raw archives found in data/raw (CAF + Kaggle)
 	@cd data/raw && for z in *.zip; do [ -f "$$z" ] && unzip -n -q "$$z" -d "$${z%.zip}" && echo "extracted $$z"; done; true

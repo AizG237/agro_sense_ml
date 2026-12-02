@@ -2,9 +2,9 @@
 
 from pyspark.sql import functions as F
 
-from streaming.app import spark_session
+from agrosense.sparkutil import spark_session
 
-spark = spark_session()
+spark = spark_session("agrosense-inspect")
 spark.sparkContext.setLogLevel("ERROR")
 silver = spark.read.parquet("s3a://silver/sensors")
 print("silver rows:", silver.count(), "sensors:", silver.select("sensor_id").distinct().count())
