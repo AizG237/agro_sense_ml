@@ -63,7 +63,7 @@ API : 2 workers × 4 threads gunicorn ; bench 60 s à 50 req/s → `/predict` p5
   chacune liée à une section du runbook ; Alertmanager v0.27.0 (receiver local, inhibition `TargetDown`).
 - Grafana 11.3.0 : 4 dashboards provisionnés **générés par code** (`scripts/gen_dashboards.py`, `--check` en CI) :
   Pipeline, Qualité capteurs, Inférence, Infra conteneurs. `scripts/check_dashboards.py` exécute chaque requête
-  de panneau contre Prometheus : **0 panneau vide sur 52** pendant `make demo`. Captures : `docs/img/grafana-*.png`.
+  de panneau contre Prometheus : **0 panneau vide sur 48** pendant `make demo`. Captures : `docs/img/grafana-*.png`.
 - cAdvisor v0.52.1 lit les conteneurs **via containerd** (namespace `moby`) : la factory Docker de cAdvisor échoue
   avec le *containerd image store* (Docker récent / Docker Desktop). Le label `service` est dérivé dans Prometheus
   (label compose s'il existe, sinon nom d'image ; simulateur et loadgen partagent l'image). Pas de compteurs réseau
