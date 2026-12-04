@@ -41,6 +41,9 @@ def parse_hourly(raw: bytes | str, sensor_id: str | None = None) -> pd.DataFrame
     df = df.rename(columns=_RENAME)
     if sensor_id is None:
         sensor_id = str(df["Location"].dropna().iloc[0]).strip().upper()
+    # Real CAF files can end with placeholder rows that carry only the Location (CAF201: 890 rows,
+    # no date, no time, no value): they hold no information, drop them before parsing timestamps.
+    df = df.dropna(subset=["Date", "Time"]).reset_index(drop=True)
     hours = df["Time"].str.strip().str.split(":").str[0].astype(int)
     dates = pd.to_datetime(df["Date"].str.strip(), format="%m/%d/%Y")
     out = pd.DataFrame({"sensor_id": sensor_id, "event_time": dates + pd.to_timedelta(hours, unit="h")})

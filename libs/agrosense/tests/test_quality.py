@@ -144,3 +144,13 @@ def test_parse_and_upsample():
     assert q.loc[4, "vw_30"] == pytest.approx(0.34)  # exact hour kept even if next hour is NA
     assert q.loc[5:8, "vw_30"].isna().all()  # no interpolation towards a missing hour
     assert q["vw_90"].isna().all()
+
+
+def test_parse_hourly_drops_trailing_placeholder_rows():
+    # real CAF201.txt ends with rows carrying only the Location (no date, time or value)
+    header = "Location\tDate\tTime\tVW_30cm\tT_30cm\n"
+    rows = "CAF201\t05/01/2010\t0:00\t0.30\t10.5\nCAF201\t05/01/2010\t1:00\tNA\t10.7\nCAF201\tNA\tNA\tNA\tNA\nCAF201\t\t\t\t\n"
+    df = parse_hourly(header + rows)
+    assert len(df) == 2
+    assert df["event_time"].iloc[1] == pd.Timestamp("2010-05-01 01:00")
+    assert df["sensor_id"].unique().tolist() == ["CAF201"]
