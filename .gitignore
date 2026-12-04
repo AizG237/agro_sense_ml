@@ -34,3 +34,6 @@ docker-compose.override.yml
 *.tfvars
 !*.tfvars.example
 .terraform.lock.hcl.bak
+
+# offline replay outputs (scripts/offline_replay.py)
+.offline/
